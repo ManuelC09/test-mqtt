@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>MQTT Flask Tester (TLS)</title>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; margin: 24px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .card { border: 1px solid #ddd; border-radius: 12px; padding: 16px; }
+    input, textarea, select, button { width: 100%; padding: 10px; margin: 6px 0; }
+    textarea { height: 100px; }
+    .pill { display:inline-block; padding: 4px 10px; border-radius: 999px; background:#f2f2f2; }
+    .ok { background:#e8fff0; border:1px solid #b6f1c9; }
+    .bad { background:#fff0f0; border:1px solid #f3bcbc; }
+    pre { background:#0b1020; color:#e6e6e6; padding: 12px; border-radius: 10px; overflow:auto; }
+    .topics { display:flex; gap:8px; flex-wrap:wrap; }
+    .topicBtn { width:auto; }
+  </style>
+</head>
+<body>
+  <h1>MQTT Flask Tester (TLS 8883)</h1>
+
+  <div class="card">
+    <div>
+      <b>Broker:</b> {{ host }} : {{ port }} <span class="pill">{{ user }}</span>
+    </div>
+    <div style="margin-top:8px;">
+      <span id="conn" class="pill {{ 'ok' if connected else 'bad' }}">
+        {{ 'Conectado' if connected else 'Desconectado' }}
+      </span>
+      <span class="pill">Evento: <span id="evt">{{ last_event }}</span></span>
+      <span class="pill">Error: <span id="err">{{ last_error }}</span></span>
+    </div>
+  </div>
+
+  <div class="row" style="margin-top:16px;">
+    <div class="card">
+      <h2>Suscribirse</h2>
+      <form id="subForm">
+        <label>Topic</label>
+        <input name="topic" placeholder="ej: tele/test/# o tele/test/1" required />
+        <button type="submit">Suscribirme</button>
+      </form>
+
+      <h3>Suscripciones actuales</h3>
+      <div class="topics" id="topics">
+        {% for t in topics %}
+          <button class="topicBtn" onclick="selectTopic('{{t}}'); return false;">{{t}}</button>
+        {% endfor %}
+      </div>
+
+      <form id="unsubForm" style="margin-top:10px;">
+        <label>Cancelar suscripción (topic exacto)</label>
+        <input name="topic" placeholder="topic exacto" />
+        <button type="submit">Unsubscribe</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Publicar</h2>
+      <form id="pubForm">
+        <label>Topic</label>
+        <input name="topic" placeholder="ej: tele/test/1" required />
+        <label>QoS</label>
+        <select name="qos">
+          <option value="0">0</option>
+          <option value="1">1</option>
+          <option value="2">2</option>
+        </select>
+        <label>Retain</label>
+        <input type="checkbox" name="retain" />
+        <label>Mensaje</label>
+        <textarea name="payload" placeholder="Hola MQTT 👋"></textarea>
+        <button type="submit">Publicar</button>
+      </form>
+      <div id="pubRes"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2>Mensajes recibidos</h2>
+    <div class="pill">Topic seleccionado: <b id="selTopic">(ninguno)</b></div>
+    <pre id="log">Selecciona un topic o suscríbete a uno…</pre>
+  </div>
+
+<script>
+  let selectedTopic = "";
+
+  function selectTopic(t) {
+    selectedTopic = t;
+    document.getElementById("selTopic").textContent = t;
+    fetchMessages();
+  }
+
+  async function postForm(url, form) {
+    const fd = new FormData(form);
+    const r = await fetch(url, { method: "POST", body: fd });
+    return r.json();
+  }
+
+  document.getElementById("subForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const data = await postForm("/api/subscribe", e.target);
+    if (data.ok) location.reload();
+    else alert(data.error || "Error");
+  });
+
+  document.getElementById("unsubForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const data = await postForm("/api/unsubscribe", e.target);
+    if (data.ok) location.reload();
+    else alert(data.error || "Error");
+  });
+
+  document.getElementById("pubForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const data = await postForm("/api/publish", e.target);
+    document.getElementById("pubRes").textContent = JSON.stringify(data, null, 2);
+  });
+
+  async function refreshStatus() {
+    const r = await fetch("/api/status");
+    const s = await r.json();
+    const conn = document.getElementById("conn");
+    conn.textContent = s.connected ? "Conectado" : "Desconectado";
+    conn.className = "pill " + (s.connected ? "ok" : "bad");
+    document.getElementById("evt").textContent = s.last_event ?? "";
+    document.getElementById("err").textContent = s.last_error ?? "";
+  }
+
+  async function fetchMessages() {
+    if (!selectedTopic) return;
+    const r = await fetch("/api/messages?topic=" + encodeURIComponent(selectedTopic));
+    const data = await r.json();
+    const lines = (data.messages || []).map(m => {
+      const dt = new Date(m.ts * 1000).toLocaleString();
+      return `[${dt}] qos=${m.qos} retain=${m.retain}\n${m.topic}\n${m.payload}\n`;
+    });
+    document.getElementById("log").textContent = lines.length ? lines.join("\n") : "(sin mensajes aún)";
+  }
+
+  // Poll simple cada 1.5s
+  setInterval(refreshStatus, 1500);
+  setInterval(fetchMessages, 1500);
+</script>
+</body>
+</html>
